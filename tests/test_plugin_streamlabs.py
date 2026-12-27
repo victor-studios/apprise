@@ -263,10 +263,16 @@ def test_plugin_streamlabs_donation_payload(mock_post):
     assert obj.notify(body="the body") is True
     assert mock_post.call_args[1]["data"]["message"] == "the body"
 
-    # The message always stays under 255 characters
+    # The message stays under 255 characters by default
     mock_post.reset_mock()
     assert obj.notify(body="b" * 255, title="t" * 20) is True
     assert len(mock_post.call_args[1]["data"]["message"]) == 254
+
+    # Splitting keeps every character
+    mock_post.reset_mock()
+    assert obj.notify(body="b" * 300, overflow="split") is True
+    sent = [c[1]["data"]["message"] for c in mock_post.call_args_list]
+    assert [len(message) for message in sent] == [254, 46]
 
 
 @mock.patch("requests.post")
