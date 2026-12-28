@@ -2399,7 +2399,33 @@ def test_conversion_html_to_markdown_emphasis():
     # Normal, well-formed cases are unaffected
     assert to_md("<strong>bold</strong>") == "**bold**"
     assert to_md("<em>italic</em>") == "*italic*"
-    assert to_md("<strong>A</strong><strong>B</strong>") == "**A****B**"
+
+    # Adjacent spans of the same emphasis continue as one span. CommonMark
+    # reads "**A****B**" as bold text with four literal asterisks.
+    assert to_md("<strong>A</strong><strong>B</strong>") == "**AB**"
+    assert to_md("<b>Total</b><strong>: 5</strong>") == "**Total: 5**"
+    assert to_md("<i>a</i><em>b</em>") == "*ab*"
+    assert to_md("<b>a<i>b</i></b><b><i>c</i>d</b>") == "**a*bc*d**"
+    assert to_md("<b>a</b><b></b><b><code>b</code></b>") == "**a`b`**"
+
+    # Text between the spans, or another kind of emphasis, keeps them apart
+    assert to_md("<b>a</b> <b>b</b>") == "**a** **b**"
+    assert to_md("<b>a </b><b>b</b>") == "**a** **b**"
+    assert to_md("<b>a</b><i>b</i>") == "**a***b*"
+    assert to_md("<p><b>a</b></p><p><b>b</b></p>") == "**a**\n\n**b**"
+
+    # Emphasis nested in the same emphasis needs no delimiters of its own
+    assert to_md("<b>a <b>b</b> c</b>") == "**a b c**"
+    assert to_md("<strong>a <b>b</b></strong> c") == "**a b** c"
+    assert to_md("<b><strong> a</strong></b>") == "**a**"
+    assert to_md("<b>a <i>b <b>c</b></i></b>") == "**a *b c***"
+    assert to_md("<em>a<i></i></em>") == "*a*"
+    assert to_md("<b><b>a") == "**a**"
+
+    # A table cell has its own emphasis
+    assert to_md(
+        "<b><table><tr><th><b>a</b></th><th>b</th></tr></table></b>"
+    ).splitlines()[0].endswith("| **a** | b |")
 
     # Empty block content inside emphasis must not leave an opening delimiter.
     assert to_md("<em><ul><li></li></ul></em>x") == "x"

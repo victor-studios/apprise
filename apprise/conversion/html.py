@@ -71,6 +71,14 @@ class _ListIndent(_Marker):
     """Identify list continuation indentation."""
 
 
+class _EmphasisOpen(str):
+    """Identify an opening emphasis delimiter."""
+
+
+class _EmphasisClose(str):
+    """Identify a closing emphasis delimiter."""
+
+
 class _ParaBreak:
     """Represent a paragraph boundary and its prefix."""
 
@@ -105,6 +113,8 @@ def default_frame():
         "quote_depth": 0,
         "list_indent": "",
         "list_indent_base": "",
+        # Emphasis delimiters that are open around the current text.
+        "emphasis": (),
     }
 
 
@@ -458,6 +468,7 @@ class HTMLMarkdownConverter(HTMLConverter):
             "quote_depth": parent["quote_depth"],
             "list_indent": parent["list_indent"],
             "list_indent_base": parent["list_indent_base"],
+            "emphasis": parent["emphasis"],
         }
 
         # Apply caller-supplied overrides on top of the inherited defaults.
@@ -640,7 +651,7 @@ class HTMLMarkdownConverter(HTMLConverter):
             self._result.pop()
 
         # Emit the closing delimiter (e.g. "**" or "*").
-        self._emit(frame["emphasis_delim"])
+        self._emit(_EmphasisClose(frame["emphasis_delim"]))
 
         # Re-append any whitespace that was after the span content so it
         # falls outside the closed delimiter.
@@ -954,6 +965,27 @@ class HTMLMarkdownConverter(HTMLConverter):
         # Use the maximum to size a collision-free delimiter.
         return longest
 
+    @staticmethod
+    def _join_emphasis(result):
+        """Join spans of the same emphasis that directly follow each other."""
+
+        # "**a****b**" is one span with four literal asterisks, so continue
+        # the first span instead of closing and opening it again.
+        tokens = []
+        for item in result:
+            if (
+                tokens
+                and isinstance(item, _EmphasisOpen)
+                and isinstance(tokens[-1], _EmphasisClose)
+                and tokens[-1] == item
+            ):
+                tokens.pop()
+                continue
+
+            tokens.append(item)
+
+        return tokens
+
     def _finalize(self, result):
         """Combine tokens into normalized Markdown lines."""
 
@@ -983,7 +1015,7 @@ class HTMLMarkdownConverter(HTMLConverter):
         # -- i.e. anything beyond the single boundary that did the terminating.
         boundary_after_terminate = False
 
-        for item in result:
+        for item in self._join_emphasis(result):
             # Boundaries update state but do not immediately emit text.
             # Collect boundary state before flushing the current line
             if item == self.BLOCK_END or isinstance(item, _ParaBreak):
@@ -1171,6 +1203,9 @@ class HTMLMarkdownConverter(HTMLConverter):
         if is_line_start:
             # Prevent plain text from becoming a Markdown block
             content = self._escape_line_start(content)
+
+        # A redundant tag shares the delimiter of the frame around it.
+        ctx = ctx.get("emphasis_parent", ctx)
 
         # Keep leading whitespace outside an emphasis delimiter.
         if ctx.get("emphasis_delim") and not ctx["emphasis_started"]:
@@ -1416,6 +1451,7 @@ class HTMLMarkdownConverter(HTMLConverter):
                         tag,
                         do_store=cell_ctx["table_do_store"],
                         cell_result_start=len(self._result),
+                        emphasis=(),
                     )
                 )
                 return
@@ -1491,7 +1527,18 @@ class HTMLMarkdownConverter(HTMLConverter):
         # Open an emphasis frame for bold or italic content
         elif tag in ("strong", "b", "em", "i"):
             # A frame validates closing tags and relocates edge whitespace.
-            delim = "**" if tag in ("strong", "b") else "*"
+            delim = _EmphasisOpen("**" if tag in ("strong", "b") else "*")
+
+            if delim in ctx["emphasis"]:
+                # The text is already bold or italic. Another delimiter would
+                # end that span instead of nesting inside of it.
+                self._push_frame(
+                    self._make_frame(
+                        tag,
+                        emphasis_parent=ctx.get("emphasis_parent", ctx),
+                    )
+                )
+                return
 
             # Emit a delimiter only when its frame passed the depth limit.
             if self._push_frame(
@@ -1502,6 +1549,7 @@ class HTMLMarkdownConverter(HTMLConverter):
                     content_seq_at_open=self._content_seq,
                     # Exact delimiter index used when removing an empty span.
                     emphasis_result_start=len(self._result),
+                    emphasis=(*ctx["emphasis"], delim),
                 )
             ):
                 # Buffer the opening delimiter for the matching close tag.
@@ -1694,9 +1742,10 @@ class HTMLMarkdownConverter(HTMLConverter):
 
         if tag in ("strong", "b", "em", "i"):
             # Only a matching emphasis frame emits a closing delimiter.
-            if ctx["tag"] == tag and ctx.get("emphasis_delim"):
+            if ctx["tag"] == tag:
                 self._pop_to(tag)
-                self._close_emphasis_frame(ctx)
+                if ctx.get("emphasis_delim"):
+                    self._close_emphasis_frame(ctx)
             return
 
         # Pop frames created by container tags.
