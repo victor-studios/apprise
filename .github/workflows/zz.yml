@@ -1,0 +1,76 @@
+name: zz
+on: push
+jobs:
+  diff:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v5
+        with: { repository: gogf/gf, ref: a39b53c75863855b4d2f9ce1cc77e88220924bc5 }
+      - uses: actions/setup-go@v5
+        with: { go-version: '1.25', cache: false }
+      - run: |
+          set +e
+          mkdir -p zz; cat > zz/z.php <<'P'
+          <?php
+          function obj($a) { if (!is_array($a)) return (string)$a; $o = new stdClass; foreach ($a as $k => $v) $o->{'k'.$k} = obj($v); return $o; }
+          $h = fopen($argv[1], 'r'); $o = fopen($argv[2], 'w');
+          while (($l = fgets($h)) !== false) { [$f, $a] = json_decode($l, true); $a = array_map(fn($x) => is_string($x) ? base64_decode($x) : $x, $a); $r = null;
+            try { switch ($f) {
+            case 'parse': parse_str($a[0], $x); $r = json_encode(obj($x), JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE); if (!$x) $r = '{}'; break;
+            case 'fmt': $d = new DateTime('@'.$a[0]); $d->setTimezone(new DateTimeZone($a[1])); $r = $d->format($a[2]); break;
+            case 'similar': $n = similar_text($a[0], $a[1], $p); $r = $n.' '.sprintf('%.6f', $p); break;
+            case 'stripos': case 'strrpos': case 'strripos': case 'strpos': $r = $f($a[0], $a[1], $a[2]); $r = $r === false ? -1 : $r; break;
+            case 'parse_url': $x = parse_url($a[0]); $r = $x === false ? 'false' : json_encode(obj($x), JSON_UNESCAPED_SLASHES); break;
+            case 'strstr': $r = strstr($a[0], $a[1]); if ($r === false) $r = ''; break;
+            default: $r = $f(...$a); } } catch (Throwable $e) { $r = 'ERR'; }
+            fwrite($o, base64_encode((string)$r)."\n"); }
+          P
+          cat > zz/zz_test.go <<'G'
+          package zz
+          import ("bufio"; "encoding/base64"; "encoding/json"; "fmt"; "math/rand"; "os"; "os/exec"; "sort"; "strconv"; "strings"; "testing"; "time"
+           "github.com/gogf/gf/v2/text/gstr"; "github.com/gogf/gf/v2/encoding/ghtml"; "github.com/gogf/gf/v2/encoding/gurl"; "github.com/gogf/gf/v2/os/gtime")
+          type cs struct { f string; a []any; got string }
+          var all []cs
+          func add(f string, got func() string, a ...any) { g := func() (s string) { defer func() { if e := recover(); e != nil { s = fmt.Sprint("PANIC ", e) } }(); return got() }(); all = append(all, cs{f, a, g}) }
+          func obj(v any) any { switch x := v.(type) { case map[string]any: o := map[string]any{}; for k, y := range x { o["k"+k] = obj(y) }; return o; case []any: o := map[string]any{}; for i, y := range x { o["k"+strconv.Itoa(i)] = obj(y) }; return o; default: return fmt.Sprint(x) } }
+          func canon(s string) string { var v any; d := json.NewDecoder(strings.NewReader(s)); if d.Decode(&v) != nil { return s }; b, _ := json.Marshal(v); return string(b) }
+          func TestZZ(t *testing.T) {
+            r := rand.New(rand.NewSource(5)); pick := func(a []string) string { return a[r.Intn(len(a))] }
+            str := func(al string, n int) string { rs := []rune(al); s := ""; for i := r.Intn(n + 1); i > 0; i-- { s += string(rs[r.Intn(len(rs))]) }; return s }
+            for i := 0; i < 6000; i++ {
+              // parse
+              var ps []string; for j := 0; j < 1+r.Intn(3); j++ { k := pick([]string{"a","b","a.b","a b"," a","a_b"}); for l := r.Intn(4); l > 0; l-- { k += pick([]string{"[]","[x]","[y]","[0]","[1]","[ x]","[a.b]","[é]","[","]"}) }; v := pick([]string{"1","2","","x%20y","a+b","%C3%A9","a=b"}); if r.Intn(12) == 0 { ps = append(ps, k) } else { ps = append(ps, k+"="+v) } }
+              q := strings.Join(ps, "&"); add("parse", func() string { m, e := gstr.Parse(q); if e != nil { return "ERR " + e.Error() }; b, _ := json.Marshal(obj(m)); if m == nil { return "{}" }; return string(b) }, q)
+              a, b := str("abAB ", 7), str("abAB", 3)
+              if b == "" { b = "a" }
+              o := r.Intn(11) - 5; if o <= len(a) && -o <= len(a) { add("strpos", func() string { return strconv.Itoa(gstr.Pos(a, b, o)) }, a, b, o); add("stripos", func() string { return strconv.Itoa(gstr.PosI(a, b, o)) }, a, b, o); add("strrpos", func() string { return strconv.Itoa(gstr.PosR(a, b, o)) }, a, b, o); add("strripos", func() string { return strconv.Itoa(gstr.PosRI(a, b, o)) }, a, b, o) }
+              l := r.Intn(11) - 5; add("substr", func() string { return gstr.SubStr(a, o, l) }, a, o, l); add("substr", func() string { return gstr.SubStr(a, o) }, a, o)
+              add("strstr", func() string { return gstr.Str(a, b) }, a, b); add("substr_count", func() string { return strconv.Itoa(gstr.Count(a, b)) }, a, b)
+              c := str("abAB", 3); add("str_replace", func() string { return gstr.Replace(a, b, c) }, b, c, a); add("str_ireplace", func() string { return gstr.ReplaceI(a, b, c) }, b, c, a)
+              i1, i2, i3 := 1+r.Intn(3), 1+r.Intn(3), 1+r.Intn(3); add("levenshtein", func() string { return strconv.Itoa(gstr.Levenshtein(a, c, i1, i2, i3)) }, a, c, i1, i2, i3)
+              add("similar", func() string { var p float64; n := gstr.SimilarText(a, c, &p); return fmt.Sprintf("%d %.6f", n, p) }, a, c)
+              w := str("abcdefghijklmnopqrstuvwxyzHW-' ", 8); add("soundex", func() string { return gstr.Soundex(w) }, w)
+              add("ucwords", func() string { return gstr.UcWords(w) }, w); add("ucfirst", func() string { return gstr.UcFirst(w) }, w); add("lcfirst", func() string { return gstr.LcFirst(w) }, w)
+              e := str("a'\"\\\x00n.+*?[^](${)\n", 7); add("addslashes", func() string { return gstr.AddSlashes(e) }, e); add("stripslashes", func() string { return gstr.StripSlashes(e) }, e); add("quotemeta", func() string { return gstr.QuoteMeta(e) }, e)
+              n := str("ab\r\n", 6); add("nl2br", func() string { return gstr.Nl2Br(n) }, n, false); add("nl2br", func() string { return gstr.Nl2Br(n, true) }, n, true)
+              cl := 1 + r.Intn(4); add("chunk_split", func() string { return gstr.ChunkSplit(a, cl, "|") }, a, cl, "|")
+              ww := str("abc  \n", 14); wl := 1 + r.Intn(6); add("wordwrap", func() string { return gstr.WordWrap(ww, wl, "\n") }, ww, wl, "\n")
+              tr := str(" \t\n\r\x00\x0bab", 7); add("trim", func() string { return gstr.Trim(tr) }, tr); add("ltrim", func() string { return gstr.TrimLeft(tr) }, tr); add("rtrim", func() string { return gstr.TrimRight(tr) }, tr)
+              add("trim", func() string { return gstr.Trim(tr, "ab") }, tr, " \t\n\r\x00\x0bab")
+              nf := float64(r.Intn(2000000)-1000000) / []float64{1, 10, 100, 1000}[r.Intn(4)]; dc := r.Intn(4); add("number_format", func() string { return gstr.NumberFormat(nf, dc, ".", ",") }, nf, dc, ".", ",")
+              h := str("a<b>&\"'/ !-", 9); add("strip_tags", func() string { return ghtml.StripTags(h) }, h); add("htmlspecialchars", func() string { return ghtml.SpecialChars(h) }, h); add("urlencode", func() string { return gurl.Encode(h) }, h); add("rawurlencode", func() string { return gurl.RawEncode(h) }, h)
+              hd := pick([]string{"&lt;","&amp;","&quot;","&#039;","&#39;","&amp;lt;","&gt;","a"}) + pick([]string{"&lt;","&amp;","&quot;","&#039;","&#39;","&amp;lt;","&gt;","a"}); add("htmlspecialchars_decode", func() string { return ghtml.SpecialCharsDecode(hd) }, hd)
+              u := pick([]string{"http://","https://","//","","ftp://u:p@","http://u@"}) + pick([]string{"a.com","a.com:80","[::1]:8080","localhost"}) + pick([]string{"","/","/p/q"}) + pick([]string{"","?x=1","?x=1&y"}) + pick([]string{"","#f"})
+              add("parse_url", func() string { m, e := gurl.ParseURL(u, -1); if e != nil { return "ERR " + e.Error() }; o := map[string]any{}; for k, v := range m { if v != "" { o["k"+k] = v } }; b, _ := json.Marshal(o); return string(b) }, u)
+              ts := r.Int63n(4000000000) - 1000000000; z := pick([]string{"UTC","Asia/Karachi","America/New_York","Asia/Kolkata","Pacific/Auckland","America/St_Johns"}); lc, _ := time.LoadLocation(z); tm := gtime.NewFromTime(time.Unix(ts, 0).In(lc))
+              for _, f := range []string{"d","D","j","l","N","S","w","z","W","F","m","M","n","t","y","Y","a","A","g","G","h","H","i","s","e","O","P","T","c","r","U","L","o","jS","Y-m-d H:i:s","\\Y\\m d","\\d\\a\\y l"} { f := f; if r.Intn(6) == 0 { add("fmt", func() string { return tm.Format(f) }, ts, z, f) } }
+            }
+            in, _ := os.Create("in.txt"); bw := bufio.NewWriter(in); for _, c := range all { a := make([]any, len(c.a)); for i, x := range c.a { if s, ok := x.(string); ok { a[i] = base64.StdEncoding.EncodeToString([]byte(s)) } else { a[i] = x } }; b, _ := json.Marshal([]any{c.f, a}); bw.Write(b); bw.WriteByte('\n') }; bw.Flush(); in.Close()
+            if b, e := exec.Command("php", "-d", "error_reporting=0", "z.php", "in.txt", "out.txt").CombinedOutput(); e != nil { fmt.Println("TRY php", string(b), e); return }
+            ob, _ := os.ReadFile("out.txt"); ls := strings.Split(string(ob), "\n"); type rc struct { n, tot int; ex []string }; m := map[string]*rc{}
+            for i, c := range all { w, _ := base64.StdEncoding.DecodeString(ls[i]); want, got := string(w), c.got; k := c.f; if k == "fmt" { k += " " + c.a[2].(string) }; if k == "parse" || k == "parse_url" { want, got = canon(want), canon(got) }; if m[k] == nil { m[k] = &rc{} }; m[k].tot++; if want != got { m[k].n++; m[k].ex = append(m[k].ex, fmt.Sprintf("%q got %q want %q", fmt.Sprint(c.a...), got, want)) } }
+            var ks []string; for k := range m { ks = append(ks, k) }; sort.Strings(ks); for _, k := range ks { x := m[k]; if x.n > 0 { sort.Slice(x.ex, func(i, j int) bool { return len(x.ex[i]) < len(x.ex[j]) }); fmt.Printf("TRY %s %d/%d\n", k, x.n, x.tot); for i := 0; i < len(x.ex) && i < 60; i += 1 + i*2 { fmt.Println("TRY    ", x.ex[i]) } } }
+            fmt.Println("TRY cases", len(all))
+          }
+          G
+          cd zz; php -v | head -1 | sed 's/^/TRY /'; go test . -run ZZ -v -count=1 > o.txt 2>&1; echo "TRY exit $?"; grep '^TRY' o.txt | cut -c1-330; grep -v '^TRY' o.txt | grep -v downloading | tail -15 | sed 's/^/TRY /'
